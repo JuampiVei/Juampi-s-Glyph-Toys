@@ -1,0 +1,21 @@
+# IDE and machine-specific configuration
+*.iml
+/.idea/
+/local.properties
+.DS_Store
+Thumbs.db
+
+# Build caches and outputs
+.gradle/
+.kotlin/
+build/
+/captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+
+# Local signing material
+*.jks
+*.keystore
+/keystore.properties

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.FoundFountainsGlyphMatrix" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:statusBarColor">@color/nothing_dark_bg</item>
+        <item name="android:navigationBarColor">@color/nothing_dark_bg</item>
+        <item name="android:windowBackground">@color/nothing_dark_bg</item>
+        <item name="colorPrimary">@color/nothing_red</item>
+        <item name="colorOnPrimary">@color/white</item>
+        <item name="colorSurface">@color/nothing_card_bg</item>
+        <item name="colorOnSurface">@color/white</item>
+    </style>
+</resources>

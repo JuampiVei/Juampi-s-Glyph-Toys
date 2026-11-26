@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+    <color name="nothing_dark_bg">#FF0E0E10</color>
+    <color name="nothing_card_bg">#FF1A1A1E</color>
+    <color name="nothing_card_stroke">#FF2C2C34</color>
+    <color name="nothing_red">#FFE51D24</color>
+    <color name="nothing_red_dim">#66E51D24</color>
+    <color name="nothing_text_secondary">#FF9E9EA8</color>
+    <color name="glyph_led_off">#FF202025</color>
+    <color name="glyph_led_on">#FFFFFFFF</color>
+</resources>

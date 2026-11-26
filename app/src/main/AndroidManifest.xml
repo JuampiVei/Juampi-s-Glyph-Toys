@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Nothing Glyph Matrix Permission -->
+    <uses-permission android:name="com.nothing.ketchum.permission.ENABLE" />
+
+    <!-- Location Permissions for Smart Compass -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Optional: fresh location when the user activates the Toy without opening the app. -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+
+    <!-- Foreground Service Permissions (Android 14+ / API 34+) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Network & Hardware Sensors -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <uses-feature
+        android:name="android.hardware.sensor.compass"
+        android:required="false" />
+
+    <application
+        android:allowBackup="true"
+        android:icon="@drawable/ic_toy_preview"
+        android:label="@string/app_name"
+        android:roundIcon="@drawable/ic_toy_preview"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.FoundFountainsGlyphMatrix"
+        tools:targetApi="35">
+
+        <!-- Nothing Key metadata for SDK authentication & debugging -->
+        <meta-data
+            android:name="NothingKey"
+            android:value="test" />
+
+        <activity android:name=".toolbox.ToolboxActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- The Nothing OS introduction activity also serves as the module UI. -->
+        <activity
+            android:name=".fountain.ui.FountainActivity"
+            android:exported="true"
+            android:label="@string/fountain_module_name"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait" />
+
+        <service
+            android:name=".fountain.FountainTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_compass"
+            android:label="@string/fountain_tile_name"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- Foreground Service & Registered Glyph Toy Service -->
+        <service
+            android:name=".service.GlyphCompassService"
+            android:exported="true"
+            android:foregroundServiceType="location">
+            <intent-filter>
+                <action android:name="com.nothing.glyph.TOY" />
+            </intent-filter>
+
+            <!-- Required: Ensures the toy appears in the Glyph Toys manager list -->
+            <meta-data
+                android:name="com.nothing.glyph.toy.name"
+                android:resource="@string/toy_name" />
+
+            <!-- Required: Allows users to preview your toy in Nothing OS settings -->
+            <meta-data
+                android:name="com.nothing.glyph.toy.image"
+                android:resource="@drawable/ic_toy_preview" />
+
+            <!-- Optional: Provides a brief description of the toy -->
+            <meta-data
+                android:name="com.nothing.glyph.toy.summary"
+                android:resource="@string/toy_summary" />
+
+            <!-- Optional: Links to activity configuration / introduction page -->
+            <meta-data
+                android:name="com.nothing.glyph.toy.introduction"
+                android:value="com.foundfountains.glyphcompass.fountain.ui.FountainActivity" />
+
+            <!-- Optional: Enables long press functionality on Glyph Button -->
+            <meta-data
+                android:name="com.nothing.glyph.toy.longpress"
+                android:value="1" />
+
+            <!-- Optional: Indicates support for Always-On Display (AOD) -->
+            <meta-data
+                android:name="com.nothing.glyph.toy.aod_support"
+                android:value="1" />
+        </service>
+
+    </application>
+
+</manifest>
