@@ -17,6 +17,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Optional, requested at runtime exclusively by the tuner. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
     <!-- Network & Hardware Sensors -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -120,6 +125,23 @@
             <meta-data android:name="com.nothing.glyph.toy.image" android:resource="@drawable/ic_pit_wall" />
             <meta-data android:name="com.nothing.glyph.toy.introduction"
                 android:value="com.foundfountains.glyphcompass.pitwall.PitSettingsActivity" />
+            <meta-data android:name="com.nothing.glyph.toy.longpress" android:value="1" />
+        </service>
+        <activity android:name=".tuner.TunerActivity" android:exported="true"
+            android:label="@string/tuner_name" />
+        <service android:name=".tuner.TunerCaptureService" android:exported="false"
+            android:foregroundServiceType="microphone" />
+        <!-- Nothing OS binds as system UID; regular apps must not trigger an armed microphone. -->
+        <service android:name=".tuner.TunerToyService" android:exported="true"
+            android:permission="android.permission.STATUS_BAR">
+            <intent-filter>
+                <action android:name="com.nothing.glyph.TOY" />
+            </intent-filter>
+            <meta-data android:name="com.nothing.glyph.toy.name" android:resource="@string/tuner_name" />
+            <meta-data android:name="com.nothing.glyph.toy.summary" android:resource="@string/tuner_summary" />
+            <meta-data android:name="com.nothing.glyph.toy.image" android:resource="@drawable/ic_tuner" />
+            <meta-data android:name="com.nothing.glyph.toy.introduction"
+                android:value="com.foundfountains.glyphcompass.tuner.TunerActivity" />
             <meta-data android:name="com.nothing.glyph.toy.longpress" android:value="1" />
         </service>
     </application>

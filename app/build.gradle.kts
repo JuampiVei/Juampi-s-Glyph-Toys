@@ -30,6 +30,15 @@ android {
         debug {
             isMinifyEnabled = false
         }
+        // Same app ID and debug signing for an on-device comparison without losing settings.
+        create("benchmark") {
+            initWith(getByName("debug"))
+            matchingFallbacks += "debug"
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
     }
 
     compileOptions {

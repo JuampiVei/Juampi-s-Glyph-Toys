@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tuner_name">Afinador Glyph</string>
+    <string name="tuner_summary">Identifica la nota y comprueba si está baja o alta en la Glyph Matrix.</string>
+    <string name="tuner_mode">Modo de afinación</string>
+    <string name="tuner_chromatic">Cromático</string>
+    <string name="tuner_guitar">Guitarra · Estándar</string>
+    <string name="tuner_bass">Bajo · Estándar (4 cuerdas)</string>
+    <string name="tuner_ukulele">Ukelele · Sol agudo</string>
+    <string name="tuner_violin">Violín · Estándar</string>
+    <string name="tuner_reference">Referencia de la4: %1$d Hz</string>
+    <string name="tuner_start">Preparar afinador</string>
+    <string name="tuner_stop">Desactivar afinador</string>
+    <string name="tuner_armed">Listo para Glyph · Micrófono apagado</string>
+    <string name="tuner_enable">Habilitar Afinador Glyph</string>
+    <string name="tuner_idle">Micrófono apagado</string>
+    <string name="tuner_listening">Escuchando… Toca una sola nota a la vez.</string>
+    <string name="tuner_permission_denied">Para afinar hace falta acceso al micrófono. Vuelve a intentarlo o concédelo en los ajustes de Android.</string>
+    <string name="tuner_error">No se pudo usar el micrófono. Comprueba el acceso al micrófono en Android y vuelve a intentarlo.</string>
+    <string name="tuner_how_to">Prepara el afinador aquí, apaga la pantalla y selecciona Afinador Glyph en la parte trasera del Phone (3). El micrófono se mantiene apagado hasta seleccionar el Toy y se apaga al salir o tras cinco minutos de afinación. Mantén pulsado el botón Glyph para cambiar de modo.</string>
+    <string name="tuner_reading">%1$s · %2$+d cents</string>
+    <string name="tuner_in_tune">%1$s · Afinada</string>
+    <string name="tuner_notification">Listo para Glyph · Solo escucha con el Toy activo</string>
+</resources>

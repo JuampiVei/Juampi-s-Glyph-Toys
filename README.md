@@ -75,7 +75,19 @@ El APK generado se encuentra en:
 - `fountain/`: descriptor del módulo, mosaico, pantalla, permisos y lógica de ubicación, API y renderizado.
 - `service/`: servicio y control de sesión de la brújula. El servicio conserva su nombre de componente para Nothing OS.
 
-Para añadir F1, café o afinador, crea un paquete propio, define un `ToolboxModule` con un ID estable y añádelo al catálogo de `ToolboxActivity`. Registra su Activity y, si corresponde, su propio `TileService` en el manifiesto. Cada módulo comprueba si está habilitado en sus puntos de entrada y solicita solo sus permisos de ejecución al usar la función que los necesita. El catálogo no inicia servicios de los módulos. Se mantiene un solo APK; esta separación por paquetes no utiliza Play Feature Delivery.
+- `tuner/`: ajustes, análisis local de audio y Glyph Toy del afinador.
+
+Para añadir otro módulo, crea un paquete propio, define un `ToolboxModule` con un ID estable y añádelo al catálogo de `ToolboxActivity`. Registra su Activity y, si corresponde, su propio `TileService` en el manifiesto. Cada módulo comprueba si está habilitado en sus puntos de entrada y solicita solo sus permisos de ejecución al usar la función que los necesita. Se mantiene un solo APK; esta separación por paquetes no utiliza Play Feature Delivery.
+
+## Afinador Glyph
+
+Habilita **Afinador Glyph**, abre el módulo y elige modo cromático, guitarra, bajo de cuatro cuerdas, ukelele con sol agudo o violín. El único ajuste adicional es la referencia del la (A4), de 415 a 466 Hz, con 440 Hz por defecto. Pulsa **Preparar afinador**, apaga la pantalla y selecciona el Toy en Nothing OS. Toca una nota a la vez: la aguja se mueve a la izquierda si está baja y a la derecha si está alta; el centro se ilumina dentro de ±3 cents y se emite una vibración breve cuando la nota se mantiene afinada. La vibración respeta los ajustes del sistema.
+
+En el **Nothing Phone (3)**, mantén pulsado el botón Glyph para cambiar de modo: **CH → GT → BS → UK → VI**. El modo se muestra encima de la nota y queda guardado también en la app. La pulsación corta sigue cambiando de Toy. El [Developer Kit de Nothing](https://github.com/Nothing-Developer-Programme/GlyphMatrix-Developer-Kit) solo documenta Toys AOD, sin Glyph Touch, para el Phone (4a) Pro; el afinador interactivo no se activa allí.
+
+Android solo solicita el permiso de micrófono al pulsar **Preparar afinador**. El servicio en primer plano espera sin abrir el micrófono, sin sondeos, sin red y sin mantener el procesador despierto. La selección del Toy inicia la captura; al salir del Toy o tras cinco minutos de escucha, el micrófono se libera y el servicio vuelve a esperar. El audio se analiza en memoria, sin guardarlo ni enviarlo. **Desactivar afinador**, en la app o en la notificación, detiene también el servicio. Si Android lo detiene o reinicias el teléfono, hay que prepararlo de nuevo.
+
+**Prueba en Nothing OS:** prepara el afinador sin seleccionar el Toy y verifica que el micrófono sigue apagado. Bloquea la pantalla, selecciona el Toy y toca una nota; cambia a otro Toy y verifica que se libera el micrófono. Vuelve a seleccionar el afinador sin encender la pantalla para comprobar que puede reanudar la captura. Esta prueba requiere un Phone (3); los tests unitarios no verifican la autorización de audio de Nothing OS.
 
 ### Comprobación manual en Android 14+ / Nothing OS
 

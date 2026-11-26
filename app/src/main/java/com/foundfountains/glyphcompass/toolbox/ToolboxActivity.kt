@@ -16,11 +16,12 @@ import com.foundfountains.glyphcompass.R
 import com.foundfountains.glyphcompass.fountain.fountainModule
 import com.foundfountains.glyphcompass.pitwall.PitSchedule
 import com.foundfountains.glyphcompass.pitwall.pitModule
+import com.foundfountains.glyphcompass.tuner.tunerModule
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.materialswitch.MaterialSwitch
 import kotlin.math.roundToInt
 
-private val modules = listOf(fountainModule, pitModule)
+private val modules = listOf(fountainModule, pitModule, tunerModule)
 
 class ToolboxActivity : AppCompatActivity() {
     private val settings by lazy { ModuleSettings(this) }
