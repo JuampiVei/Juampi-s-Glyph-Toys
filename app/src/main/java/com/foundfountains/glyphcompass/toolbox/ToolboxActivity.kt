@@ -14,11 +14,13 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.foundfountains.glyphcompass.R
 import com.foundfountains.glyphcompass.fountain.fountainModule
+import com.foundfountains.glyphcompass.pitwall.PitSchedule
+import com.foundfountains.glyphcompass.pitwall.pitModule
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.materialswitch.MaterialSwitch
 import kotlin.math.roundToInt
 
-private val modules = listOf(fountainModule)
+private val modules = listOf(fountainModule, pitModule)
 
 class ToolboxActivity : AppCompatActivity() {
     private val settings by lazy { ModuleSettings(this) }
@@ -90,6 +92,9 @@ class ToolboxActivity : AppCompatActivity() {
             isChecked = enabled
             setOnCheckedChangeListener { _, checked ->
                 settings.setEnabled(module, checked)
+                if (module == pitModule) {
+                    if (checked) PitSchedule.enable(this@ToolboxActivity) else PitSchedule.disable(this@ToolboxActivity)
+                }
                 open.isEnabled = checked
                 addTile?.isEnabled = checked
             }

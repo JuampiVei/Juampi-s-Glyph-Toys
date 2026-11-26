@@ -35,7 +35,6 @@ import com.foundfountains.glyphcompass.fountain.fountainModule
 import com.foundfountains.glyphcompass.fountain.ui.FountainActivity
 import com.foundfountains.glyphcompass.toolbox.ModuleSettings
 import com.nothing.ketchum.Glyph
-import com.nothing.ketchum.GlyphMatrixManager
 import com.nothing.ketchum.GlyphToy
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -89,8 +88,7 @@ class GlyphCompassService : LifecycleService() {
     private lateinit var fountainRepository: FountainRepository
     private val glyphRenderer = GlyphCompassRenderer()
 
-    private var glyphMatrixManager: GlyphMatrixManager? = null
-    private var isMatrixConnected = false
+    private val glyphMatrixManager get() = GlyphMatrixLink.output(this)
 
     private val ownership = CompassOwnership()
     private val moduleSettings by lazy { ModuleSettings(this) }
@@ -231,26 +229,7 @@ class GlyphCompassService : LifecycleService() {
     }
 
     private fun initGlyphMatrix() {
-        try {
-            glyphMatrixManager = GlyphMatrixManager.getInstance(applicationContext)
-            glyphMatrixManager?.init(object : GlyphMatrixManager.Callback {
-                override fun onServiceConnected(componentName: ComponentName?) {
-                    Log.i(TAG, "GlyphMatrixManager connected")
-                    // Phone (3) target device identifier
-                    glyphMatrixManager?.register(Glyph.DEVICE_23112)
-                    isMatrixConnected = true
-                    // Push frame the millisecond the hardware connection is established
-                    renderSingleFrame()
-                }
-
-                override fun onServiceDisconnected(componentName: ComponentName?) {
-                    Log.w(TAG, "GlyphMatrixManager disconnected")
-                    isMatrixConnected = false
-                }
-            })
-        } catch (e: Throwable) {
-            Log.e(TAG, "Failed to initialize GlyphMatrixManager", e)
-        }
+        GlyphMatrixLink.attach(applicationContext, this) { ready -> if (ready) renderSingleFrame() }
     }
 
     private fun hasLocationPermission() =
@@ -277,6 +256,7 @@ class GlyphCompassService : LifecycleService() {
     }
 
     private fun startCompass() {
+        GlyphMatrixLink.activate(this, if (ownership.toyActive) 2 else 1)
         if (isServiceRunning) {
             renderSingleFrame()
             return
@@ -353,7 +333,7 @@ class GlyphCompassService : LifecycleService() {
         val frame = glyphRenderer.renderFrame(relativeAngle, distance, actualVisualState, now)
 
         // Push frame to physical Glyph Matrix if connected
-        if (isMatrixConnected && glyphMatrixManager != null) {
+        if (glyphMatrixManager != null) {
             try {
                 if (isBoundAsToy) {
                     try {
@@ -397,13 +377,11 @@ class GlyphCompassService : LifecycleService() {
         rotationSensorManager.stop()
         locationTracker.stopTracking()
 
-        try {
-            glyphMatrixManager?.turnOff()
-            if (!isBoundAsToy) {
-                glyphMatrixManager?.closeAppMatrix()
+        GlyphMatrixLink.deactivate(this) { sdk ->
+            runCatching {
+                if (isBoundAsToy) sdk.setMatrixFrame(IntArray(glyphRenderer.totalLeds))
+                else sdk.closeAppMatrix()
             }
-        } catch (e: Throwable) {
-            Log.e(TAG, "Error turning off Glyph Matrix", e)
         }
 
         _serviceSnapshot.value = ServiceCompassSnapshot(visualState = CompassVisualState.SEARCHING)
@@ -520,12 +498,7 @@ class GlyphCompassService : LifecycleService() {
         isBoundAsToy = false
         isAppInForeground = false
         stopCompass()
-        try {
-            glyphMatrixManager?.unInit()
-            glyphMatrixManager = null
-        } catch (e: Throwable) {
-            Log.e(TAG, "Error uninitializing GlyphMatrixManager", e)
-        }
+        GlyphMatrixLink.detach(this)
         super.onDestroy()
         Log.i(TAG, "GlyphCompassService onDestroy")
     }
