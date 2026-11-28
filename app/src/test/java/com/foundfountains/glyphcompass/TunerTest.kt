@@ -54,6 +54,20 @@ class TunerTest {
         assertEquals("C♯4", tune(noteFrequency(61), TunerConfig())!!.label)
     }
 
+    @Test fun matrixSharpHasTwoSeparateStemsAndTwoCrossbars() {
+        val panel = PitPanelGeometry.PHONE_3
+        val frame = TunerMatrix.render(TunedNote(70, 0.0), panel)
+        // The note row reads A♯, not B♭. The accidental starts at x=11 and uses 2x2 pixels per dot.
+        val accidental = (0..4).map { row ->
+            (0..4).joinToString("") { col ->
+                if (frame[(7 + 2 * row) * panel.length + 11 + 2 * col] == 1200) "#" else "."
+            }
+        }
+        assertEquals(listOf(".#.#.", "#####", ".#.#.", "#####", ".#.#."), accidental)
+        assertEquals("A♯4", TunedNote(70, 0.0).label)
+        assertEquals("B4", TunedNote(71, 0.0).label)
+    }
+
     @Test fun matrixMovesLeftAndRightAndRespectsSafeArea() {
         for (panel in PitPanelGeometry.entries) {
             val size = panel.length

@@ -30,7 +30,7 @@ internal data class TunerReading(
     val config: TunerConfig? = null
 )
 
-/** Only the visible activity can arm this service. An inactive Toy never opens AudioRecord. */
+/** Started by a visible activity or on Toy selection if Nothing OS grants the required exemption. */
 class TunerCaptureService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val modules by lazy { ModuleSettings(this) }
@@ -58,14 +58,11 @@ class TunerCaptureService : Service() {
             manager.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.tuner_name),
                 NotificationManager.IMPORTANCE_LOW))
             val open = PendingIntent.getActivity(this, 0, tunerModule.openIntent(this), PendingIntent.FLAG_IMMUTABLE)
-            val disarm = PendingIntent.getService(this, 0, Intent(this, TunerCaptureService::class.java)
-                .setAction(ACTION_DISARM), PendingIntent.FLAG_IMMUTABLE)
             val notification = NotificationCompat.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_tuner)
                 .setContentTitle(getString(R.string.tuner_name))
                 .setContentText(getString(R.string.tuner_notification))
                 .setContentIntent(open)
-                .addAction(0, getString(R.string.tuner_stop), disarm)
                 .setOngoing(true)
                 .build()
             ServiceCompat.startForeground(this, 742, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
@@ -149,7 +146,6 @@ class TunerCaptureService : Service() {
 
     internal companion object {
         const val ACTION_ARM = "com.foundfountains.glyphcompass.tuner.ARM"
-        private const val ACTION_DISARM = "com.foundfountains.glyphcompass.tuner.DISARM"
         private val selection = MutableStateFlow<Any?>(null)
 
         // Distinct tokens preserve a new activation even after a rapid deselect/reselect.

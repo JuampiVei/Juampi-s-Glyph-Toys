@@ -2,6 +2,7 @@ package com.foundfountains.glyphcompass.tuner
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
@@ -15,6 +16,19 @@ internal val tunerModule = ToolboxModule("tuner", R.string.tuner_name, R.string.
 internal fun tunerEnabled(context: Context) = ModuleSettings(context).isEnabled(tunerModule)
 internal fun hasTunerMic(context: Context) = ContextCompat.checkSelfPermission(context,
     Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+internal fun prepareTuner(context: Context): Boolean {
+    if (!tunerEnabled(context) || !hasTunerMic(context)) return false
+    if (TunerCaptureService.reading.value.armed) return true
+    return try {
+        context.startForegroundService(Intent(context, TunerCaptureService::class.java)
+            .setAction(TunerCaptureService.ACTION_ARM))
+        true
+    } catch (e: RuntimeException) {
+        android.util.Log.w("GlyphTuner", "Android did not allow the tuner microphone service to start", e)
+        false
+    }
+}
 
 internal class TunerPreferences(context: Context) {
     val prefs: SharedPreferences = context.getSharedPreferences("tuner", Context.MODE_PRIVATE)

@@ -28,7 +28,8 @@ class TunerToyService : Service() {
     private var config: TunerConfig? = null
     private var selectionToken: Any? = null
     private val settingsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
-        render(TunerCaptureService.reading.value)
+        if (selected && !tunerEnabled(this)) deselect()
+        else render(TunerCaptureService.reading.value)
     }
     private var bound = false
     private var selected = false
@@ -68,6 +69,9 @@ class TunerToyService : Service() {
         selected = true
         if (panel != null && tunerEnabled(this) && selectionToken == null) {
             selectionToken = Any().also(TunerCaptureService::select)
+            // Try from the privileged Nothing OS binding even on a cold start after reboot.
+            // If this build of Android rejects it, a visible app screen can prepare capture instead.
+            prepareTuner(this)
         }
         render(TunerCaptureService.reading.value)
     }

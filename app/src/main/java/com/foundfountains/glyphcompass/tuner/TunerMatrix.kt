@@ -9,7 +9,7 @@ internal object TunerMatrix {
         'A' to "25755", 'B' to "65656", 'C' to "74447", 'D' to "65556",
         'E' to "74647", 'F' to "74644", 'G' to "74557", 'H' to "55755",
         'I' to "72227", 'K' to "55655", 'S' to "74717", 'T' to "72222",
-        'U' to "55557", 'V' to "55552", '#' to "25752", '-' to "00700"
+        'U' to "55557", 'V' to "55552", '-' to "00700"
     )
 
     fun render(note: TunedNote?, panel: PitPanelGeometry, mode: TuningMode = TuningMode.CHROMATIC): IntArray {
@@ -22,23 +22,29 @@ internal object TunerMatrix {
         val scale = if (large) 2 else 1
         val mid = size / 2
         fun text(label: String, top: Int, zoom: Int, intensity: Int) {
-            val width = (label.length * 4 - 1) * zoom
-            val left = (size - width) / 2
-            label.forEachIndexed { index, char ->
-                letters.getValue(char).forEachIndexed { row, mask ->
-                    for (col in 0..2) if (mask.digitToInt() and (4 shr col) != 0) {
+            // Give the sharp five columns so both vertical strokes stay visible.
+            val width = (label.length * 4 - 1 + 2 * label.count { it == '♯' }) * zoom
+            var left = (size - width) / 2
+            label.forEach { char ->
+                val sharp = char == '♯'
+                val columns = if (sharp) 5 else 3
+                val rows = if (sharp) intArrayOf(10, 31, 10, 31, 10)
+                    else letters.getValue(char).map { it.digitToInt() }.toIntArray()
+                rows.forEachIndexed { row, mask ->
+                    for (col in 0 until columns) if (mask and (1 shl (columns - 1 - col)) != 0) {
                         repeat(zoom) { dy -> repeat(zoom) { dx ->
-                            pixel(left + (index * 4 + col) * zoom + dx, top + row * zoom + dy, intensity)
+                            pixel(left + col * zoom + dx, top + row * zoom + dy, intensity)
                         } }
                     }
                 }
+                left += (columns + 1) * zoom
             }
         }
         if (large) text(mode.badge, 1, 1, 650)
         val label = when {
             note == null && !large -> mode.badge
             note == null -> "-"
-            note.sharp -> "${note.letter}#"
+            note.sharp -> "${note.letter}♯"
             else -> "${note.letter}"
         }
         text(label, if (large) 7 else 2, scale, 1200)

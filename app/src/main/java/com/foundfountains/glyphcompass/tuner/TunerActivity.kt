@@ -1,7 +1,6 @@
 package com.foundfountains.glyphcompass.tuner
 
 import android.Manifest
-import android.content.Intent
 import android.content.SharedPreferences
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -29,12 +28,11 @@ class TunerActivity : ComponentActivity() {
     private val store by lazy { TunerPreferences(this) }
     private var enabled by mutableStateOf(false)
     private var message by mutableStateOf<Int?>(null)
-    private var startPending = false
+    private var micGranted by mutableStateOf(false)
     private val microphone = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) {
-            startPending = true
-            startWhenResumed()
-        } else message = R.string.tuner_permission_denied
+        micGranted = granted
+        message = if (granted) null else R.string.tuner_permission_denied
+        prepareWhenVisible()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -57,6 +55,7 @@ class TunerActivity : ComponentActivity() {
                             Button(onClick = {
                                 ModuleSettings(this@TunerActivity).setEnabled(tunerModule, true)
                                 enabled = true
+                                allowMicrophone()
                             }) { Text(stringResource(R.string.tuner_enable)) }
                         } else {
                             TuningOptions(config) { config = it; store.write(it) }
@@ -65,20 +64,16 @@ class TunerActivity : ComponentActivity() {
                             Text(when {
                                 message != null -> stringResource(message!!)
                                 reading.error -> stringResource(R.string.tuner_error)
-                                !reading.armed -> stringResource(R.string.tuner_idle)
+                                !micGranted -> stringResource(R.string.tuner_idle)
+                                !reading.armed -> stringResource(R.string.tuner_preparing)
                                 !reading.active -> stringResource(R.string.tuner_armed)
                                 note == null -> stringResource(R.string.tuner_listening)
                                 note.inTune -> stringResource(R.string.tuner_in_tune, note.label)
                                 else -> stringResource(R.string.tuner_reading, note.label, note.cents.roundToInt())
                             }, style = MaterialTheme.typography.titleMedium)
-                            Button(onClick = {
-                                message = null
-                                if (reading.armed) stopService(captureIntent())
-                                else if (hasTunerMic(this@TunerActivity)) {
-                                    startPending = true
-                                    startWhenResumed()
-                                } else microphone.launch(Manifest.permission.RECORD_AUDIO)
-                            }) { Text(stringResource(if (reading.armed) R.string.tuner_stop else R.string.tuner_start)) }
+                            if (!micGranted) {
+                                Button(onClick = ::allowMicrophone) { Text(stringResource(R.string.tuner_start)) }
+                            }
                         }
                     }
                 }
@@ -89,20 +84,21 @@ class TunerActivity : ComponentActivity() {
     override fun onPostResume() {
         super.onPostResume()
         enabled = tunerEnabled(this)
-        startWhenResumed()
+        micGranted = hasTunerMic(this)
+        if (micGranted) message = null
+        prepareWhenVisible()
     }
 
-    private fun captureIntent() = Intent(this, TunerCaptureService::class.java).setAction(TunerCaptureService.ACTION_ARM)
+    private fun allowMicrophone() {
+        if (hasTunerMic(this)) {
+            micGranted = true
+            prepareWhenVisible()
+        } else microphone.launch(Manifest.permission.RECORD_AUDIO)
+    }
 
-    private fun startWhenResumed() {
-        if (!startPending || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
-        startPending = false
-        if (!tunerEnabled(this) || !hasTunerMic(this)) return
-        try {
-            startForegroundService(captureIntent())
-        } catch (_: RuntimeException) {
-            message = R.string.tuner_error
-        }
+    private fun prepareWhenVisible() {
+        if (!enabled || !micGranted || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        message = if (prepareTuner(this)) null else R.string.tuner_error
     }
 }
 

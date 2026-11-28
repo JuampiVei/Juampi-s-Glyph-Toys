@@ -1,5 +1,6 @@
 package com.foundfountains.glyphcompass.toolbox
 
+import android.Manifest
 import android.app.StatusBarManager
 import android.graphics.Typeface
 import android.graphics.drawable.Icon
@@ -9,6 +10,7 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -16,6 +18,8 @@ import com.foundfountains.glyphcompass.R
 import com.foundfountains.glyphcompass.fountain.fountainModule
 import com.foundfountains.glyphcompass.pitwall.PitRuntime
 import com.foundfountains.glyphcompass.pitwall.pitModule
+import com.foundfountains.glyphcompass.tuner.hasTunerMic
+import com.foundfountains.glyphcompass.tuner.prepareTuner
 import com.foundfountains.glyphcompass.tuner.tunerModule
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.materialswitch.MaterialSwitch
@@ -25,6 +29,9 @@ private val modules = listOf(fountainModule, pitModule, tunerModule)
 
 class ToolboxActivity : AppCompatActivity() {
     private val settings by lazy { ModuleSettings(this) }
+    private val tunerMicrophone = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted && hasWindowFocus()) prepareTuner(this)
+    }
     private val density get() = resources.displayMetrics.density
     private fun dp(value: Int) = (value * density).roundToInt()
 
@@ -97,6 +104,10 @@ class ToolboxActivity : AppCompatActivity() {
                     val runtime = PitRuntime.get(this@ToolboxActivity)
                     if (checked) runtime.moduleEnabled() else runtime.disableModule()
                 }
+                if (module == tunerModule && checked) {
+                    if (hasTunerMic(this@ToolboxActivity)) prepareTuner(this@ToolboxActivity)
+                    else tunerMicrophone.launch(Manifest.permission.RECORD_AUDIO)
+                }
                 open.isEnabled = checked
                 addTile?.isEnabled = checked
             }
@@ -113,5 +124,10 @@ class ToolboxActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         modules.forEach(settings::syncShortcut)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) prepareTuner(this)
     }
 }
