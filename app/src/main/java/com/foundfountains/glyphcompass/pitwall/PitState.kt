@@ -1,11 +1,11 @@
-﻿package com.foundfountains.glyphcompass.pitwall
+package com.foundfountains.glyphcompass.pitwall
 
 import java.time.Instant
 import kotlinx.serialization.Serializable
 
 @Serializable enum class Density { MINIMAL, FULL }
 @Serializable enum class IdFormat { ACRONYM, NUMBER }
-enum class Critical { RED, SC, VSC }
+enum class Critical { RED, SC, VSC, YELLOW }
 
 @Serializable data class UserPreferences(
     val favoriteIds: List<String> = emptyList(),
@@ -15,6 +15,7 @@ enum class Critical { RED, SC, VSC }
     val showSc: Boolean = true,
     val showVsc: Boolean = true,
     val showRed: Boolean = true,
+    val showYellow: Boolean = true,
     val returnSeconds: Int = 15,
     val selectedFavoriteId: String? = null,
 ) {
@@ -22,6 +23,7 @@ enum class Critical { RED, SC, VSC }
         Critical.RED -> showRed
         Critical.SC -> showSc
         Critical.VSC -> showVsc
+        Critical.YELLOW -> showYellow
     }
 }
 

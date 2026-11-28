@@ -52,7 +52,7 @@ internal object PitMatrix {
 
     private val badgePattern = Regex("[A-Z0-9]{1,3}")
 
-    fun render(display: PitDisplay, geometry: PitPanelGeometry): IntArray {
+    fun render(display: PitDisplay, geometry: PitPanelGeometry, liveDotOn: Boolean = true): IntArray {
         val size = geometry.length
         val frame = IntArray(size * size)
         val large = geometry == PitPanelGeometry.PHONE_3
@@ -78,9 +78,27 @@ internal object PitMatrix {
         val rank = position?.let { if (large) "P$it" else "$it" } ?: "--"
         val badge = display.label?.uppercase(Locale.ROOT)?.takeIf(badgePattern::matches)
             ?: if (display.favoriteId != null) "---" else null
-        line(rank, if (large) 5 else 1, if (large) 2 else 1)
-        badge?.let { line(it, if (large) 16 else 6) }
-        if (display.live) {
+        val alertTag = when (display.alert) {
+            Critical.RED -> "RF"
+            Critical.SC -> "SC"
+            Critical.VSC -> "VSC"
+            Critical.YELLOW -> "YF"
+            null -> null
+        }
+        if (alertTag != null) {
+            if (large) {
+                line(alertTag, 3, 1)
+                line(rank, 10, 1)
+                badge?.let { line(it, 16, 1) }
+            } else {
+                line(alertTag, 2, 1)
+                line(rank, 7, 1)
+            }
+        } else {
+            line(rank, if (large) 5 else 1, if (large) 2 else 1)
+            badge?.let { line(it, if (large) 16 else 6) }
+        }
+        if (display.live && liveDotOn) {
             val x = if (large) 19 else 11
             val y = if (large) 17 else 3
             for (dy in 0..1) repeat(if (large) 2 else 1) { dx -> pixel(x + dx, y + dy) }

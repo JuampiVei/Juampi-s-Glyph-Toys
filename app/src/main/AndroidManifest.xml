@@ -14,7 +14,6 @@
     <!-- Foreground Service Permissions (Android 14+ / API 34+) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Optional, requested at runtime exclusively by the tuner. -->
@@ -114,8 +113,6 @@
 
         <activity android:name=".pitwall.PitSettingsActivity" android:exported="true"
             android:label="@string/pit_name" />
-        <service android:name=".pitwall.PitSyncService" android:exported="false"
-            android:foregroundServiceType="dataSync" />
         <service android:name=".pitwall.PitToyService" android:exported="true">
             <intent-filter>
                 <action android:name="com.nothing.glyph.TOY" />

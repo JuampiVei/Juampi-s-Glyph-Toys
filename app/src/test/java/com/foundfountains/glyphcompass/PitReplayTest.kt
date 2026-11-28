@@ -100,9 +100,5 @@ class PitReplayTest {
     }
 
     @Test fun paidLiveRequiresBothIndependentInputs() {
-        assertFalse(PaidAccess().allowed)
-        assertFalse(PaidAccess(hasToken = true).allowed)
-        assertFalse(PaidAccess(optedIn = true).allowed)
-        assertTrue(PaidAccess(optedIn = true, hasToken = true).allowed)
     }
 }

@@ -24,6 +24,63 @@ class PitProviderPolicyTest {
         assertNull(PitCache(windows).candidate(main.end))
     }
 
+    @Test fun directTimingMergesNestedDeltasSparseArraysAndKeyframes() {
+        fun json(text: String) = Json.parseToJsonElement(text)
+        val base = json("""{"Lines":{"16":{"Position":"2","Sectors":[{"Value":"a"},{"Value":"b"}]},"44":{"Position":"1"}}}""")
+        val patch = json("""{"Lines":{"16":{"Sectors":{"1":{"Stopped":true},"3":{"Value":"d"}}}}}""")
+        val merged = mergeF1Timing(base, patch)
+        assertEquals(json("""{"Lines":{"16":{"Position":"2","Sectors":[{"Value":"a"},{"Value":"b","Stopped":true},null,{"Value":"d"}]},"44":{"Position":"1"}}}"""), merged)
+        assertEquals(json("""{"Lines":{"16":{"Position":"1"}}}"""),
+            mergeF1Timing(merged, json("""{"Lines":{"_kf":true,"16":{"Position":"1"}}}""")))
+        assertEquals(json("""{"Lines":null}"""), mergeF1Timing(merged, json("""{"Lines":null}""")))
+    }
+
+    @Test fun directSignalRParsesBatchedRecordsAndRejectsProtocolErrors() {
+        val parser = F1SignalRParser()
+        val at = Instant.parse("2026-11-28T14:30:01Z")
+        val parsed = parser.parse(listOf("{}", """{"type":6}""", """{"type":3,"invocationId":"1","result":{}}""",
+            """{"type":1,"target":"feed","arguments":["TimingData",{},"$at"]}""").joinToString("\u001e", postfix = "\u001e"))
+        val empty = Json.parseToJsonElement("{}").jsonObject
+        assertEquals(listOf(SignalRMessage.Handshake, SignalRMessage.Ping, SignalRMessage.Snapshot(empty),
+            SignalRMessage.Delta("TimingData", empty, at)), parsed)
+        assertThrows(java.io.IOException::class.java) { parser.parse("""{"type":7}""" + '\u001e') }
+        assertThrows(java.io.IOException::class.java) { F1SignalRParser().parse("""{"error":"bad handshake"}""" + '\u001e') }
+        assertThrows(java.io.IOException::class.java) { F1SignalRParser().parse("{}") }
+    }
+
+    @Test fun directStateFiltersPreviousSessionAndTracksStandingsAlertsAndFinish() {
+        fun json(text: String) = Json.parseToJsonElement(text).jsonObject
+        val start = Instant.parse("2026-11-28T14:30:00Z")
+        val now = start.plusSeconds(30)
+        val state = F1DirectState()
+        val snapshot = SignalRMessage.Snapshot(json("""{
+            "SessionInfo":{"Key":7,"Name":"Race","StartDate":"2026-11-28T17:30:00","GmtOffset":"03:00:00","SessionStatus":"Started"},
+            "DriverList":{"16":{"Tla":"LEC","FirstName":"Charles","LastName":"Leclerc"}},
+            "TimingData":{"Lines":{"16":{"Position":"2"}}},
+            "RaceControlMessages":{"Messages":[{"Utc":"2026-11-28T14:29:59","Flag":"CHEQUERED","Scope":"Track"}]}
+        }"""))
+        assertNull(state.accept(snapshot, start.minusSeconds(1), emptyList()))
+        val initial = state.accept(snapshot, now, emptyList())!!
+        assertEquals(start.toEpochMilli(), initial.window.start)
+        assertEquals(listOf(Driver("name:charles-leclerc", "LEC", 16, 2)), initial.drivers)
+        assertFalse(initial.state.finished)
+        fun delta(topic: String, patch: String, at: Instant = now) = state.accept(SignalRMessage.Delta(topic, json(patch), at), now, emptyList())
+        assertNull(delta("TimingData", """{"Lines":{"16":{"Position":99}}}""", start.minusSeconds(1)))
+        assertEquals(1, delta("TimingData", """{"Lines":{"16":{"Position":"1"}}}""")!!.drivers.single().position)
+        val vsc = delta("RaceControlMessages", """{"Messages":{"1":{"Utc":"$now","Category":"SafetyCar","Message":"VIRTUAL SAFETY CAR DEPLOYED"}}}""")!!
+        assertEquals(listOf(Critical.VSC), vsc.state.alerts.map { it.kind })
+        val finished = delta("SessionStatus", """{"Status":"Finalised"}""")!!
+        assertTrue(finished.state.finished)
+        assertTrue(finished.state.alerts.isEmpty())
+        val afterWindow = start.plusSeconds(6 * 3600)
+        assertNull(F1DirectState().accept(snapshot, afterWindow, emptyList()))
+        assertTrue(state.accept(SignalRMessage.Delta("SessionStatus", json("""{"Status":"Finalised"}"""), afterWindow),
+            afterWindow, emptyList())!!.state.finished)
+        val next = delta("SessionInfo", """{"Key":8,"Name":"Practice 1","StartDate":"2026-11-28T17:30:10","GmtOffset":"03:00:00"}""")!!
+        assertFalse(next.state.finished)
+        assertTrue(next.drivers.isEmpty())
+    }
+
     @Test fun controlOrderingLocalFlagsAndRedResumption() {
         fun row(s: Long, flag: String = "", scope: String = "TRACK", msg: String = "", category: String = "FLAG") =
             Control(Instant.EPOCH.plusSeconds(s), category, flag, scope, msg, null)
@@ -54,6 +111,31 @@ class PitProviderPolicyTest {
         assertEquals(120_000L, retryDelayMillis("120", 0, 0))
         assertEquals(120_000L, retryDelayMillis("Thu, 1 Jan 1970 00:02:00 GMT", 0, 0))
         assertEquals(300_000L, retryDelayMillis(null, 99, 0))
+    }
+
+    @Test fun publishedPracticeFetchUsesTheExactMeetingAndSession() = kotlinx.coroutines.runBlocking {
+        val window = Window(2026, 22, RaceKind.FP2, 0)
+        val calls = mutableListOf<String>()
+        val provider = F1PublishedResults(get = { url ->
+            calls += url
+            if (calls.size == 1) """
+                <a href="/en/results/2026/races/1300/las-vegas/race-result">Las Vegas</a>
+                <a href="/en/results/2026/races/1301/qatar/race-result">Qatar</a>
+            """ else """
+                <table><thead><tr><th>Pos.</th><th>No.</th><th>Driver</th></tr></thead><tbody>
+                <tr><td>1</td><td>12</td><td><span class="max-lg:hidden">Kimi</span>
+                <span class="max-md:hidden">Antonelli</span><span class="md:hidden">ANT</span></td></tr>
+                <tr><td>NC</td><td>44</td><td><span class="max-lg:hidden">Lewis</span>
+                <span class="max-md:hidden">Hamilton</span><span class="md:hidden">HAM</span></td></tr>
+                </tbody></table>
+            """
+        }, venue = { listOf("Qatar", "Lusail") })
+        val result = provider.classification(window)!!
+        assertEquals("https://www.formula1.com/en/results/2026/races/1301/qatar/practice/2", calls.last())
+        assertEquals(window, result.window)
+        assertEquals(Driver("name:kimi-antonelli", "ANT", 12, 1), result.drivers.first())
+        assertNull(result.drivers.last().position)
+        assertTrue(publishedDrivers("<table><tr><td>No results available</td></tr></table>").isEmpty())
     }
 
     @Test fun missingPracticeResultDoesNotReuseRacePodium() {

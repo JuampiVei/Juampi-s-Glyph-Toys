@@ -40,6 +40,7 @@ class PitDisplayTest {
 
     @Test fun onlyConfirmedFreshSessionCanShowLiveAndMissingFavoriteIsNotSubstituted() {
         assertTrue(frame().live)
+        assertEquals(RaceKind.QUALIFYING, frame().sessionKind)
         assertNull(frame().position) // Other drivers are live, but never use B's historical rank here.
         assertEquals("BBB", frame().label)
         val fallbacks = listOf(frame(elapsed = 100L + FRESH_MS), frame(elapsed = 99), frame(active = null),
@@ -49,6 +50,51 @@ class PitDisplayTest {
         fallbacks.forEach { assertFalse(it.live); assertEquals(12, it.position) }
         assertNull(frame(active = null, result = race.copy(drivers = listOf(other))).position)
         assertNull(frame(active = null, result = null).position)
+    }
+
+    @Test fun showsLastCompletedSessionUntilTheNextSessionActuallyStarts() {
+        val previous = SessionResult(window.copy(kind = RaceKind.FP3), listOf(b.copy(position = 4)))
+        fun project(feed: Feed, published: Classification? = race) =
+            favoriteDisplay(prefs, published, listOf(b), window, feed, 100L, previous)
+        listOf(Feed(), Feed(window, status = FeedStatus.WAITING), Feed(status = FeedStatus.UNAVAILABLE)).forEach {
+            assertEquals(4, project(it).position)
+            assertEquals(PitDisplaySource.LAST_SESSION, project(it).source)
+            assertEquals(RaceKind.FP3, project(it).sessionKind)
+            assertFalse(project(it).live)
+        }
+        val started = Feed(window, status = FeedStatus.STALE, started = true)
+        assertNull(project(started).position)
+        assertEquals(PitDisplaySource.LIVE_WITHOUT_RANK, project(started).source)
+        assertEquals(RaceKind.QUALIFYING, project(started).sessionKind)
+        val published = project(Feed(), race.copy(windowId = "2026/2/RACE"))
+        assertEquals(PitDisplaySource.PUBLISHED, published.source)
+        assertEquals(RaceKind.RACE, published.sessionKind)
+        assertNull(frame(active = null, result = null).sessionKind)
+    }
+
+    @Test fun antonelliFavoriteMatchesOldAndNewProviderIdsWithoutDuplicates() {
+        val old = "name:andrea-kimi-antonelli"
+        val canonical = "name:kimi-antonelli"
+        val antonelli = Driver(canonical, "ANT", 12, 1)
+        val favorites = prefs.copy(favoriteIds = listOf(b.id, old, canonical), selectedFavoriteId = old)
+        assertEquals(listOf(b.id, canonical), favorites.normalized().favoriteIds)
+        assertEquals(canonical, favorites.normalized().selectedFavoriteId)
+        assertEquals(canonical, stableName("Andrea Kimi", "Antonelli"))
+        val saved = SessionResult(window.copy(kind = RaceKind.FP3), listOf(antonelli))
+        assertEquals(1, favoriteDisplay(favorites, race, emptyList(), null, Feed(), 0L, saved).position)
+        val published = race.copy(drivers = listOf(antonelli.copy(id = old, position = 4)))
+        assertEquals(4, frame(favorites, active = null, result = published).position)
+    }
+
+    @Test fun savedResultRejectsOlderSnapshotsAndIncompleteCorrections() {
+        val result = SessionResult(window, listOf(b, a))
+        assertEquals(result, newerSessionResult(result, result.copy(window = window.copy(start = -1))))
+        assertEquals(result, newerSessionResult(result, result.copy(drivers = listOf(b))))
+        assertEquals(result, newerSessionResult(result, result.copy(window = window.copy(start = 1), drivers = emptyList())))
+        val next = result.copy(window = window.copy(start = 1), drivers = listOf(b.copy(position = 2)))
+        assertEquals(next, newerSessionResult(result, next))
+        val cache = PitCache(lastSession = result)
+        assertEquals(cache, pitJson.decodeFromString(PitCache.serializer(), pitJson.encodeToString(PitCache.serializer(), cache)))
     }
 
     @Test fun newerConfirmedGrandPrixWithoutClassificationDoesNotShowAnOlderFinish() {

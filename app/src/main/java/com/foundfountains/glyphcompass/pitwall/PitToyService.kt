@@ -8,7 +8,7 @@ import com.foundfountains.glyphcompass.toolbox.ModuleSettings
 import com.nothing.ketchum.Common
 import com.nothing.ketchum.GlyphToy
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
 
 class PitToyService : Service() {
     private val runtime by lazy { PitRuntime.get(this) }
@@ -48,7 +48,18 @@ class PitToyService : Service() {
         if (sessionJob != null) return
         runtime.acquire(this)
         sessionJob = scope.launch(start = CoroutineStart.LAZY) {
-            runtime.display.collect { render() }
+            runtime.display.collectLatest { display ->
+                if (!display.live) {
+                    render(display, liveDotOn = true)
+                } else {
+                    var dotOn = true
+                    while (isActive) {
+                        render(display, liveDotOn = dotOn)
+                        dotOn = !dotOn
+                        delay(800L)
+                    }
+                }
+            }
         }
         GlyphMatrixLink.attach(applicationContext, this) { ready ->
             previous = null
@@ -59,10 +70,10 @@ class PitToyService : Service() {
         render()
     }
 
-    private fun render() {
+    private fun render(display: PitDisplay = runtime.display.value, liveDotOn: Boolean = true) {
         if (sessionJob == null || !pitEnabled(this)) return
         val panel = geometry ?: return
-        val pixels = PitMatrix.render(runtime.display.value, panel)
+        val pixels = PitMatrix.render(display, panel, liveDotOn)
         val sdk = GlyphMatrixLink.output(this)
         if (sdk != null && previous?.contentEquals(pixels) != true) {
             runCatching { sdk.setMatrixFrame(pixels) }.onSuccess { previous = pixels }

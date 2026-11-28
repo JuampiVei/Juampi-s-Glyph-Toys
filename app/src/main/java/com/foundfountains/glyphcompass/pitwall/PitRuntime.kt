@@ -19,13 +19,10 @@ private val Context.pitCache by dataStore("pit-cache.json", PitSerializer(PitCac
 internal class PitRuntime private constructor(private val context: Context) {
     private val store = context.pitCache
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    val f1DashTest = F1DashTest(scope, SystemClock::elapsedRealtime)
     private val refreshLock = Mutex()
     private val consumers = mutableSetOf<Any>()
     private var poller: Job? = null
-    private var token: String? = null // session-only, never persisted or logged
-    private val _paid = MutableStateFlow(PaidAccess())
-    val paid = _paid.asStateFlow()
+    private var publicRefresh: Job? = null
     private val _replay = MutableStateFlow(ReplayUi())
     val replay = _replay.asStateFlow()
     private val _replayFrame = MutableStateFlow<Session.Replay?>(null)
@@ -34,10 +31,9 @@ internal class PitRuntime private constructor(private val context: Context) {
     private var playback: Job? = null
     private var timeline: ReplayTimeline? = null
     val replayRoster get() = timeline?.roster.orEmpty()
-    private var retryUntil = 0L
-    private val finished = mutableSetOf<String>()
     val cache = store.data.catch { if (it is IOException) emit(PitCache()) else throw it }
         .stateIn(scope, SharingStarted.Eagerly, PitCache())
+    private val latestSession = MutableStateFlow<SessionResult?>(null)
     private val _feed = MutableStateFlow(Feed())
     val feed = _feed.asStateFlow()
     private val preferences = context.pitPreferences
@@ -46,22 +42,26 @@ internal class PitRuntime private constructor(private val context: Context) {
 
     // One clock and projection for both surfaces. Expire a frame even if no poll arrives.
     @OptIn(ExperimentalCoroutinesApi::class)
-    val display = combine(prefs, cache, feed, paid) { p, data, snapshot, _ -> Triple(p, data, snapshot) }
-        .transformLatest { (p, data, snapshot) ->
-            if (p == null) { emit(PitDisplay()); return@transformLatest }
-            fun project(wall: Long, elapsed: Long) = favoriteDisplay(p, data.currentGrandPrix(),
-                data.roster, currentWindow(wall), snapshot, elapsed)
-            val wall = System.currentTimeMillis()
-            val elapsed = SystemClock.elapsedRealtime()
-            val frame = project(wall, elapsed)
-            emit(frame)
-            if (frame.live) {
-                val until = minOf(snapshot.receivedElapsed!! + FRESH_MS - elapsed,
-                    snapshot.window!!.end - wall, data.updated + 36 * 3_600_000L + 1 - wall)
-                delay(until.coerceAtLeast(1))
-                emit(project(System.currentTimeMillis(), SystemClock.elapsedRealtime()))
-            }
-        }.stateIn(scope, SharingStarted.Eagerly, PitDisplay())
+    val display = combine(prefs, cache, feed, replayFrame, latestSession) { p, data, snapshot, replay, result ->
+        DisplayInput(p, data, snapshot, replay, result)
+    }.transformLatest { (p, data, snapshot, replay, result) ->
+        if (p == null) { emit(PitDisplay()); return@transformLatest }
+        if (replay != null) { emit(replayDisplay(p, replay.recorded)); return@transformLatest }
+        fun project(wall: Long, elapsed: Long) = favoriteDisplay(p, data.currentGrandPrix(), data.roster,
+            snapshot.window?.takeIf { it.contains(wall) }, snapshot, elapsed, newerSessionResult(data.lastSession, result))
+        val wall = System.currentTimeMillis()
+        val elapsed = SystemClock.elapsedRealtime()
+        val frame = project(wall, elapsed)
+        emit(frame)
+        if (frame.live) {
+            val until = minOf(snapshot.receivedElapsed!! + FRESH_MS - elapsed, snapshot.window!!.end - wall)
+            delay(until.coerceAtLeast(1))
+            emit(project(System.currentTimeMillis(), SystemClock.elapsedRealtime()))
+        }
+    }.stateIn(scope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), PitDisplay())
+
+    private data class DisplayInput(val preferences: UserPreferences?, val cache: PitCache, val feed: Feed,
+        val replay: Session.Replay?, val result: SessionResult?)
 
     suspend fun editPreferences(edit: (UserPreferences) -> UserPreferences) {
         preferences.updateData { edit(it.normalized()).normalized() }
@@ -75,25 +75,32 @@ internal class PitRuntime private constructor(private val context: Context) {
         }
     }
 
-    fun acquire(owner: Any) { consumers.add(owner); reconcile() }
-    fun release(owner: Any) { consumers.remove(owner); reconcile() }
-    fun setToken(value: String) {
-        token = value.trim().takeIf { it.isNotEmpty() }
-        _paid.value = PaidAccess(_paid.value.optedIn && token != null, token != null)
-        if (_feed.value.status == FeedStatus.UNAUTHENTICATED) retryUntil = 0
-        resetPoller()
+    fun acquire(owner: Any) {
+        if (consumers.add(owner) && consumers.size == 1) refreshPublicWhileActive()
         reconcile()
     }
 
-    fun setPaidOptIn(enabled: Boolean) {
-        _paid.value = _paid.value.copy(optedIn = enabled && token != null && playback == null && pitEnabled(context))
+    fun release(owner: Any) {
+        consumers.remove(owner)
+        if (consumers.isEmpty()) {
+            publicRefresh?.cancel(); publicRefresh = null
+            replayRequest?.cancel()
+            stopReplay()
+        }
         reconcile()
+    }
+
+    fun moduleEnabled() { refreshPublicWhileActive(); reconcile() }
+
+    private fun refreshPublicWhileActive() {
+        if (consumers.isEmpty() || !pitEnabled(context) || publicRefresh?.isActive == true) return
+        publicRefresh = scope.launch { refreshOutcome { refresh() } }
     }
 
     fun disableModule() {
-        f1DashTest.stop()
-        setPaidOptIn(false)
-        replayRequest?.cancel(); replayRequest = null
+        resetPoller()
+        publicRefresh?.cancel(); publicRefresh = null
+        replayRequest?.cancel()
         stopReplay()
         timeline = null
         _replay.value = ReplayUi(retryAt = _replay.value.retryAt)
@@ -162,9 +169,6 @@ internal class PitRuntime private constructor(private val context: Context) {
     fun startReplay() {
         val downloaded = timeline ?: return
         if (playback != null || !pitEnabled(context)) return
-        // Do not resume paid access at replay end. It requires a new explicit opt-in.
-        setPaidOptIn(false)
-        context.stopService(android.content.Intent(context, PitSyncService::class.java))
         val speed = _replay.value.speed
         val start = SystemClock.elapsedRealtime()
         val job = scope.launch(start = CoroutineStart.LAZY) {
@@ -180,6 +184,7 @@ internal class PitRuntime private constructor(private val context: Context) {
             if (isActive) endReplay()
         }
         playback = job
+        resetPoller()
         _replay.value = _replay.value.copy(phase = ReplayPhase.PLAYING)
         job.start()
     }
@@ -193,6 +198,7 @@ internal class PitRuntime private constructor(private val context: Context) {
         playback = null
         _replayFrame.value = null
         _replay.value = _replay.value.copy(phase = ReplayPhase.ENDED)
+        reconcile()
     }
 
     private fun resetPoller() {
@@ -200,37 +206,77 @@ internal class PitRuntime private constructor(private val context: Context) {
         _feed.value = Feed()
     }
 
-    fun currentWindow(wall: Long): Window? {
-        if (!paid.value.allowed || !pitEnabled(context)) return null
-        val data = cache.value
-        // Do not authorize polling with expired or future-dated calendar metadata.
-        if (wall - data.updated !in 0..(36 * 3_600_000L)) return null
-        return data.candidate(wall)?.takeUnless { it.id in finished || it.id in data.completedIds ||
-            data.classifications.any { result -> result.windowId == it.id } }
+    private fun reconcile() {
+        if (consumers.isEmpty() || !pitEnabled(context) || playback != null) resetPoller()
+        else if (poller == null) poller = scope.launch { streamDirect() }
     }
 
-    private fun reconcile() {
-        val credential = token
-        if (consumers.isEmpty() || !pitEnabled(context) || !paid.value.allowed || credential == null) {
-            resetPoller()
-        } else if (poller == null) {
-            poller = scope.launch {
-                var previous: Window? = null
-                while (isActive && pitEnabled(context)) {
-                    val wall = System.currentTimeMillis()
-                    val window = currentWindow(wall)
-                    if (window == null) {
-                        if (previous != null && _feed.value.status != FeedStatus.FINISHED) _feed.value = Feed()
-                        previous = null
-                        val nextStart = cache.value.windows.firstOrNull { it.start > wall }?.start
-                        delay(((nextStart ?: wall + 30_000) - wall).coerceIn(1, 30_000))
-                        continue
+    private suspend fun streamDirect() {
+        val client = F1DirectLive()
+        var failures = 0
+        _feed.value = Feed(status = FeedStatus.WAITING)
+        while (currentCoroutineContext().isActive) {
+            val state = F1DirectState()
+            try {
+                client.messages().map { state.accept(it, Instant.now(), cache.value.roster) }
+                    .flowOn(Dispatchers.Default).collect { frame ->
+                        failures = 0
+                        if (frame == null) {
+                            if (_feed.value.window?.contains(System.currentTimeMillis()) != true)
+                                _feed.value = Feed(status = FeedStatus.WAITING)
+                            return@collect
+                        }
+                        val lastCompleted = newerSessionResult(cache.value.lastSession, latestSession.value)
+                        if (!frame.state.finished && lastCompleted != null &&
+                            frame.window.start <= lastCompleted.window.start) return@collect
+                        val age = (System.currentTimeMillis() - frame.evidenceAt.toEpochMilli()).coerceAtLeast(0)
+                        val fresh = frame.state.started && !frame.state.finished && age < FRESH_MS &&
+                            (frame.drivers.any { it.position != null } || frame.state.alerts.isNotEmpty())
+                        val status = when {
+                            frame.state.finished -> FeedStatus.FINISHED
+                            fresh -> FeedStatus.LIVE
+                            else -> FeedStatus.WAITING
+                        }
+                        val progress = frame.state.lap?.takeIf { frame.window.kind in setOf(RaceKind.RACE, RaceKind.SPRINT) }
+                            ?.let { Progress.Laps(it, null) }
+                        if (frame.state.finished) rememberResult(frame)
+                        _feed.value = Feed(frame.window, Session.Live(frame.key, fresh, frame.drivers, progress,
+                            frame.state.alerts), SystemClock.elapsedRealtime() - age, status, frame.state.started)
                     }
-                    previous = window
-                    withTimeoutOrNull(window.end - wall) { poll(window, OpenF1(credential)) }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                val http = e as? HttpException
+                val status = when (http?.code()) {
+                    401, 403 -> FeedStatus.UNAUTHENTICATED
+                    429 -> FeedStatus.RATE_LIMITED
+                    else -> if (_feed.value.session != null) FeedStatus.STALE else FeedStatus.UNAVAILABLE
                 }
+                if (_feed.value.status != FeedStatus.FINISHED) _feed.value = _feed.value.copy(status = status)
+                delay(retryDelayMillis(http?.response()?.headers()?.get("Retry-After"), failures++, System.currentTimeMillis()))
             }
         }
+    }
+
+    suspend fun fetchPublishedSession(window: Window): SessionResult? {
+        if (!pitEnabled(context) || window.start > System.currentTimeMillis()) return null
+        val result = F1PublishedResults().classification(window) ?: return null
+        rememberResult(result)
+        return result
+    }
+
+    private suspend fun rememberResult(frame: F1DirectFrame) =
+        rememberResult(SessionResult(frame.window, frame.drivers.take(30)))
+
+    private suspend fun rememberResult(incoming: SessionResult) {
+        val current = newerSessionResult(cache.value.lastSession, latestSession.value)
+        // The calendar and live timing can disagree by a few minutes for the same session.
+        val result = if (current != null && current.window.id == incoming.window.id)
+            incoming.copy(window = current.window) else incoming
+        if (newerSessionResult(current, result) == current) return
+        latestSession.value = result
+        try {
+            store.updateData { saved -> saved.copy(lastSession = newerSessionResult(saved.lastSession, result)) }
+        } catch (_: IOException) { /* Keep the result in memory if disk is unavailable. */ }
     }
 
     suspend fun refresh(force: Boolean = false): Boolean = refreshLock.withLock {
@@ -266,71 +312,6 @@ internal class PitRuntime private constructor(private val context: Context) {
             val calendarOutcome = refreshOutcome { calendar.await() }
             raceOutcome.getOrThrow()
             calendarOutcome.getOrThrow()
-        }
-    }
-
-    private suspend fun poll(window: Window, provider: OpenF1) {
-        var key: String? = null
-        var roster = emptyList<Driver>()
-        val controls = linkedSetOf<Control>()
-        var positionCursor: Instant? = null
-        val positions = mutableMapOf<Int, PositionSample>()
-        var failures = 0
-        var lastEvidence: Instant? = null
-        if (_feed.value.window != window) _feed.value = Feed(window, status = FeedStatus.WAITING)
-        fun valid(at: Instant) = at.toEpochMilli() in window.start - 900_000 until minOf(window.end, System.currentTimeMillis() + 15_000)
-        while (currentWindow(System.currentTimeMillis()) == window && pitEnabled(context)) {
-            val wait = retryUntil - SystemClock.elapsedRealtime()
-            if (wait > 0) { delay(minOf(wait, 30_000)); continue }
-            try {
-                val sessionKey = key ?: provider.resolve(window)?.also { key = it }
-                if (sessionKey == null) { delay(60_000); continue }
-                if (roster.isEmpty()) roster = provider.roster(sessionKey, cache.value.roster)
-                val controlRows = provider.control(sessionKey, controls.maxOfOrNull { it.at }).filter { valid(it.at) }
-                controls.addAll(controlRows)
-                val state = interpretControl(controls, window.kind)
-                if (state.finished) {
-                    finished.add(window.id)
-                    _feed.value = Feed(window, status = FeedStatus.FINISHED)
-                    store.updateData { data ->
-                        data.copy(completedIds = (listOf(window.id) + data.completedIds).distinct().take(50),
-                            grandPrixUpdated = if (window.kind == RaceKind.RACE) null else data.grandPrixUpdated)
-                    }
-                    if (window.kind == RaceKind.RACE) PitSchedule.refresh(context)
-                    return
-                }
-                if (state.started) {
-                    val updates = provider.positions(sessionKey, positionCursor).filter { valid(it.at) }
-                    for (sample in updates.sortedBy { it.at }) {
-                        val previous = positions[sample.number]
-                        if (previous == null || sample.at > previous.at) positions[sample.number] = sample
-                        if (positionCursor?.let { sample.at > it } != false) positionCursor = sample.at
-                    }
-                    lastEvidence = listOfNotNull(lastEvidence, positionCursor, controlRows.maxOfOrNull { it.at }).maxOrNull()
-                    val elapsed = SystemClock.elapsedRealtime()
-                    val age = lastEvidence?.let { (System.currentTimeMillis() - it.toEpochMilli()).coerceAtLeast(0) }
-                    val drivers = roster.map { it.copy(position = positions[it.number]?.rank) }
-                    val fresh = age != null && age < FRESH_MS && drivers.any { it.position != null }
-                    _feed.value = Feed(window, Session.Live(sessionKey, fresh, drivers,
-                        state.lap?.takeIf { window.kind in setOf(RaceKind.RACE, RaceKind.SPRINT) }?.let { Progress.Laps(it, null) },
-                        state.alerts), age?.let { elapsed - it }, if (fresh) FeedStatus.LIVE else FeedStatus.STALE)
-                } else _feed.value = Feed(window, status = FeedStatus.WAITING)
-                failures = 0
-                delay(POLL_MS)
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) {
-                if (window.id in finished) return
-                val http = e as? HttpException
-                val status = when (http?.code()) {
-                    401, 403 -> FeedStatus.UNAUTHENTICATED
-                    429 -> FeedStatus.RATE_LIMITED
-                    else -> if (_feed.value.session != null) FeedStatus.STALE else FeedStatus.UNAVAILABLE
-                }
-                _feed.value = _feed.value.copy(status = status)
-                val backoff = if (status == FeedStatus.UNAUTHENTICATED) 300_000L else
-                    retryDelayMillis(http?.response()?.headers()?.get("Retry-After"), failures++, System.currentTimeMillis())
-                retryUntil = SystemClock.elapsedRealtime() + backoff
-            }
         }
     }
 

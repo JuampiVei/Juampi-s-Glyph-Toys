@@ -22,6 +22,17 @@ internal data class Window(val season: Int, val round: Int, val kind: RaceKind, 
 internal data class Classification(val windowId: String, val drivers: List<Driver>)
 
 @Serializable
+internal data class SessionResult(val window: Window, val drivers: List<Driver>)
+
+internal fun newerSessionResult(current: SessionResult?, incoming: SessionResult?): SessionResult? = when {
+    incoming == null || incoming.drivers.none { it.position != null } -> current
+    current == null || incoming.window.start > current.window.start -> incoming
+    incoming.window.start == current.window.start && incoming.window.kind == current.window.kind &&
+        incoming.drivers.count { it.position != null } >= current.drivers.count { it.position != null } -> incoming
+    else -> current
+}
+
+@Serializable
 internal data class PitCache(
     val windows: List<Window> = emptyList(),
     val updated: Long = 0,
@@ -29,7 +40,8 @@ internal data class PitCache(
     val classifications: List<Classification> = emptyList(),
     val completedIds: List<String> = emptyList(),
     val latestGrandPrix: Classification? = null,
-    val grandPrixUpdated: Long? = null
+    val grandPrixUpdated: Long? = null,
+    val lastSession: SessionResult? = null
 ) {
     fun candidate(now: Long) = windows.filter { it.contains(now) }.maxByOrNull { it.start }
 
@@ -53,10 +65,6 @@ internal data class PitCache(
     }
 }
 
-internal data class PaidAccess(val optedIn: Boolean = false, val hasToken: Boolean = false) {
-    val allowed get() = optedIn && hasToken
-}
-
 internal enum class FeedStatus { IDLE, WAITING, LIVE, STALE, UNAUTHENTICATED, UNAVAILABLE, RATE_LIMITED, FINISHED }
 internal const val FRESH_MS = 60_000L
 internal const val POLL_MS = 20_000L
@@ -65,13 +73,14 @@ internal data class Feed(
     val window: Window? = null,
     val session: Session.Live? = null,
     val receivedElapsed: Long? = null,
-    val status: FeedStatus = FeedStatus.IDLE
+    val status: FeedStatus = FeedStatus.IDLE,
+    val started: Boolean = false
 ) {
     fun isFresh(elapsed: Long) = status == FeedStatus.LIVE && receivedElapsed?.let { elapsed - it in 0 until FRESH_MS } == true
 }
 
 internal data class Control(val at: Instant, val category: String, val flag: String, val scope: String,
-    val message: String, val lap: Int?)
+    val message: String, val lap: Int?, val sector: Int? = null)
 internal data class RaceState(val started: Boolean, val finished: Boolean, val alerts: List<Alert>, val lap: Int?)
 
 /** Process the session's deduplicated race-control history in timestamp order. */
@@ -83,19 +92,24 @@ internal class ControlHistory(private val kind: RaceKind?, private val historica
     private var finished = false
     private var lap: Int? = null
     private val active = mutableMapOf<Critical, Alert>()
+    private var trackYellow = false
+    private val yellowSectors = mutableSetOf<Int>()
 
     fun accept(row: Control) {
         if (finished) return
-        val (at, category, flag, scope, msg, lapNo) = row
+        val (at, category, flag, scope, msg, lapNo, sector) = row
         val global = scope == "TRACK" || scope.isBlank()
         fun show(kind: Critical) { active.putIfAbsent(kind, Alert("$at:$kind", kind)) }
         val pitExitOpen = global && msg == "GREEN LIGHT - PIT EXIT OPEN"
         // The pit exit opens before the formation lap; that alone does not start a race or sprint.
         val canStartAtPitExit = kind != RaceKind.RACE && kind != RaceKind.SPRINT
         if (msg in setOf("SESSION STARTED", "SESSION RESUMED", "SESSION RESTARTED") ||
-            (pitExitOpen && (started || canStartAtPitExit)) || (global && flag == "GREEN" && active.isNotEmpty())) {
+            (pitExitOpen && (started || canStartAtPitExit)) ||
+            (global && flag in setOf("GREEN", "CLEAR") && (active.isNotEmpty() || trackYellow || yellowSectors.isNotEmpty()))) {
             started = true
             active.clear()
+            trackYellow = false
+            yellowSectors.clear()
         }
         if (msg in setOf("SESSION FINISHED", "SESSION ENDED", "SESSION ABORTED") ||
             (global && flag in setOf("CHEQUERED", "CHEQUERED FLAG") &&
@@ -103,13 +117,28 @@ internal class ControlHistory(private val kind: RaceKind?, private val historica
             started = true
             finished = true
             active.clear()
+            trackYellow = false
+            yellowSectors.clear()
             if (lapNo != null && lapNo > 0) lap = maxOf(lap ?: 0, lapNo)
             return
         }
         if (global && flag == "RED" || msg == "SESSION SUSPENDED") {
             started = true
             active.keys.removeAll { it != Critical.RED }
+            trackYellow = false
+            yellowSectors.clear()
             show(Critical.RED)
+        }
+        if (flag in setOf("YELLOW", "DOUBLE YELLOW")) {
+            started = true
+            if (global) trackYellow = true else if (sector != null) yellowSectors.add(sector)
+            if (Critical.RED !in active && Critical.SC !in active && Critical.VSC !in active) {
+                show(Critical.YELLOW)
+            }
+        }
+        if (flag == "CLEAR" && !global && sector != null) {
+            yellowSectors.remove(sector)
+            if (!trackYellow && yellowSectors.isEmpty()) active.remove(Critical.YELLOW)
         }
         if (category == "SAFETYCAR" || category == "SAFETY CAR") {
             val kind = if (msg.startsWith("VIRTUAL SAFETY CAR")) Critical.VSC else Critical.SC
@@ -123,7 +152,14 @@ internal class ControlHistory(private val kind: RaceKind?, private val historica
         }
         if ((started || historical) && lapNo != null && lapNo > 0) lap = maxOf(lap ?: 0, lapNo)
     }
-    fun snapshot() = RaceState(started, finished, active.values.toList(), lap)
+    fun snapshot(): RaceState {
+        val alerts = active.values.toMutableList()
+        if (alerts.none { it.kind != Critical.YELLOW } && (trackYellow || yellowSectors.isNotEmpty()) &&
+            alerts.none { it.kind == Critical.YELLOW }) {
+            alerts.add(Alert("yellow", Critical.YELLOW))
+        }
+        return RaceState(started, finished, alerts, lap)
+    }
 }
 
 internal fun retryDelayMillis(header: String?, attempt: Int, wall: Long): Long {

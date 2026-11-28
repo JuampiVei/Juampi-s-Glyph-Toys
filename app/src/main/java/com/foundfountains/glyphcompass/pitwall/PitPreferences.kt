@@ -29,9 +29,15 @@ internal val Context.pitPreferences by dataStore(
     ReplaceFileCorruptionHandler { UserPreferences() }
 )
 
+internal fun canonicalDriverId(id: String): String = when (id) {
+    "name:andrea-kimi-antonelli" -> "name:kimi-antonelli"
+    else -> id
+}
+
 internal fun UserPreferences.normalized(): UserPreferences {
-    val ids = favoriteIds.filter { it.isNotBlank() }.distinct().take(50)
-    return copy(favoriteIds = ids, selectedFavoriteId = selectedFavoriteId?.takeIf { it in ids } ?: ids.firstOrNull(),
+    val ids = favoriteIds.filter { it.isNotBlank() }.map(::canonicalDriverId).distinct().take(50)
+    return copy(favoriteIds = ids, selectedFavoriteId = selectedFavoriteId?.let(::canonicalDriverId)
+        ?.takeIf { it in ids } ?: ids.firstOrNull(),
         returnSeconds = returnSeconds.coerceIn(5, 120))
 }
 
