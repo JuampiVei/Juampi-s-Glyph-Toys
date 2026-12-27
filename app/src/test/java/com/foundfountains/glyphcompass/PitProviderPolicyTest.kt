@@ -48,6 +48,31 @@ class PitProviderPolicyTest {
         assertThrows(java.io.IOException::class.java) { F1SignalRParser().parse("{}") }
     }
 
+    @Test fun qualifyingIntermissionDoesNotEndTheSessionOrBlockFreshTiming() {
+        fun json(text: String) = Json.parseToJsonElement(text).jsonObject
+        val now = Instant.parse("2026-11-28T18:28:00Z")
+        val state = F1DirectState()
+        val initial = state.accept(SignalRMessage.Snapshot(json("""{
+            "SessionInfo":{"Key":7,"Name":"Qualifying","StartDate":"2026-11-28T18:00:00","GmtOffset":"00:00:00","SessionStatus":"Finished"},
+            "SessionStatus":{"Status":"Finished"},
+            "TimingData":{"SessionPart":1,"Lines":{"16":{"Position":"2"}}},
+            "RaceControlMessages":{"Messages":[{"Utc":"2026-11-28T18:18:00Z","Message":"SESSION FINISHED"}]}
+        }""")), now, emptyList())!!
+        assertTrue(initial.state.started)
+        assertFalse(initial.state.finished)
+        fun delta(topic: String, patch: String) = state.accept(SignalRMessage.Delta(topic, json(patch), now), now, emptyList())!!
+        assertFalse(delta("SessionStatus", """{"Status":"Started"}""").state.finished)
+        val resumed = delta("TimingData", """{"SessionPart":2,"Lines":{"16":{"Position":"1"}}}""")
+        assertEquals(now, resumed.evidenceAt)
+        assertTrue(canResumeCachedQualifying(resumed.window, initial.window, fresh = true))
+        assertFalse(canResumeCachedQualifying(resumed.window, initial.window, fresh = false))
+        assertFalse(canResumeCachedQualifying(resumed.window, initial.window.copy(round = 8), fresh = true))
+        assertFalse(delta("SessionStatus", """{"Status":"Finished"}""").state.finished)
+        delta("SessionStatus", """{"Status":"Started"}""")
+        delta("TimingData", """{"SessionPart":3}""")
+        assertTrue(delta("SessionStatus", """{"Status":"Finished"}""").state.finished)
+    }
+
     @Test fun directStateFiltersPreviousSessionAndTracksStandingsAlertsAndFinish() {
         fun json(text: String) = Json.parseToJsonElement(text).jsonObject
         val start = Instant.parse("2026-11-28T14:30:00Z")
@@ -57,6 +82,7 @@ class PitProviderPolicyTest {
             "SessionInfo":{"Key":7,"Name":"Race","StartDate":"2026-11-28T17:30:00","GmtOffset":"03:00:00","SessionStatus":"Started"},
             "DriverList":{"16":{"Tla":"LEC","FirstName":"Charles","LastName":"Leclerc"}},
             "TimingData":{"Lines":{"16":{"Position":"2"}}},
+            "ExtrapolatedClock":{"Utc":"2026-11-28T14:30:05Z","Extrapolating":true},
             "RaceControlMessages":{"Messages":[{"Utc":"2026-11-28T14:29:59","Flag":"CHEQUERED","Scope":"Track"}]}
         }"""))
         assertNull(state.accept(snapshot, start.minusSeconds(1), emptyList()))
@@ -67,6 +93,9 @@ class PitProviderPolicyTest {
         fun delta(topic: String, patch: String, at: Instant = now) = state.accept(SignalRMessage.Delta(topic, json(patch), at), now, emptyList())
         assertNull(delta("TimingData", """{"Lines":{"16":{"Position":99}}}""", start.minusSeconds(1)))
         assertEquals(1, delta("TimingData", """{"Lines":{"16":{"Position":"1"}}}""")!!.drivers.single().position)
+        assertEquals(start.plusSeconds(5), initial.evidenceAt)
+        assertTrue(initial.hasRunningClock)
+        assertFalse(delta("ExtrapolatedClock", """{"Utc":"$now","Extrapolating":false}""")!!.hasRunningClock)
         val vsc = delta("RaceControlMessages", """{"Messages":{"1":{"Utc":"$now","Category":"SafetyCar","Message":"VIRTUAL SAFETY CAR DEPLOYED"}}}""")!!
         assertEquals(listOf(Critical.VSC), vsc.state.alerts.map { it.kind })
         val finished = delta("SessionStatus", """{"Status":"Finalised"}""")!!

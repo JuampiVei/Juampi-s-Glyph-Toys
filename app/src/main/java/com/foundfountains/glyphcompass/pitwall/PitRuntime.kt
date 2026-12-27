@@ -227,11 +227,11 @@ internal class PitRuntime private constructor(private val context: Context) {
                             return@collect
                         }
                         val lastCompleted = newerSessionResult(cache.value.lastSession, latestSession.value)
-                        if (!frame.state.finished && lastCompleted != null &&
-                            frame.window.start <= lastCompleted.window.start) return@collect
                         val age = (System.currentTimeMillis() - frame.evidenceAt.toEpochMilli()).coerceAtLeast(0)
                         val fresh = frame.state.started && !frame.state.finished && age < FRESH_MS &&
-                            (frame.drivers.any { it.position != null } || frame.state.alerts.isNotEmpty())
+                            (frame.drivers.any { it.position != null } || frame.state.alerts.isNotEmpty() || frame.hasRunningClock)
+                        if (!frame.state.finished && lastCompleted != null && frame.window.start <= lastCompleted.window.start &&
+                            !canResumeCachedQualifying(frame.window, lastCompleted.window, fresh)) return@collect
                         val status = when {
                             frame.state.finished -> FeedStatus.FINISHED
                             fresh -> FeedStatus.LIVE

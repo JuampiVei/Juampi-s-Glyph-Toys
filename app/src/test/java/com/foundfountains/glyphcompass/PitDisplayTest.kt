@@ -120,10 +120,12 @@ class PitDisplayTest {
                 (x != size - 1 || y != size / 2) && (x != size / 2 || y != size - 1)
             assertEquals(if (large) 487 else 135, (0 until size * size).count { panel.contains(it % size, it / size) })
             for (pos in (1..99).toList() + listOf(null, 0, 100)) for (label in labels) {
-                val display = PitDisplay(b.id, label, pos, live = true)
-                val pixels = PitMatrix.render(display, panel)
-                assertEquals(size * size, pixels.size)
-                assertTrue("$panel $pos $label", pixels.indices.all { pixels[it] == 0 || safe(it % size, it / size) })
+                for (kind in listOf(null, RaceKind.FP1)) {
+                    val display = PitDisplay(b.id, label, pos, live = true, sessionKind = kind)
+                    val pixels = PitMatrix.render(display, panel)
+                    assertEquals(size * size, pixels.size)
+                    assertTrue("$panel $pos $label $kind", pixels.indices.all { pixels[it] == 0 || safe(it % size, it / size) })
+                }
             }
         }
         assertNull(PitPanelGeometry.forLength(0))
@@ -162,6 +164,42 @@ class PitDisplayTest {
                 assertTrue(marker.none { i -> listOf(i, i - 1, i + 1, i - size, i + size).any(expected::contains) })
                 assertEquals(expected.filter { it / size < if (large) 16 else 6 }.toSet(),
                     lit(display.copy(favoriteId = null, label = null)))
+            }
+        }
+    }
+
+    @Test fun practiceTagShowsTheCorrectSessionWithoutDependingOnRankOrLiveBlink() {
+        val kinds = listOf(RaceKind.FP1, RaceKind.FP2, RaceKind.FP3)
+        for (panel in PitPanelGeometry.entries) {
+            val size = panel.length
+            val large = size == 25
+            val tagTop = if (large) 2 else 1
+            val tagHeight = if (large) 5 else 3
+            val tagLeft = (size - 11) / 2
+            fun tag(pixels: IntArray) = (tagTop until tagTop + tagHeight).map { y ->
+                (tagLeft until tagLeft + 11).joinToString("") { x ->
+                    if (pixels[y * size + x] == 0) "." else "#"
+                }
+            }
+            for ((index, kind) in kinds.withIndex()) {
+                val digits = if (large) listOf("26227", "71747", "71717") else listOf("262", "267", "627")
+                val glyphs = listOf(if (large) "74644" else "364", if (large) "75744" else "774", digits[index])
+                val expected = (0 until tagHeight).map { row ->
+                    glyphs.joinToString(".") { glyph ->
+                        listOf(4, 2, 1).joinToString("") { bit ->
+                            if (glyph[row].digitToInt() and bit == 0) "." else "#"
+                        }
+                    }
+                }
+                val practice = window.copy(kind = kind)
+                fun project(feed: Feed) = frame(feed = feed, active = practice)
+                val fresh = project(live.copy(window = practice, session = live.session!!.copy(alerts = emptyList())))
+                val withoutRank = project(Feed(practice, status = FeedStatus.STALE, started = true))
+                assertEquals(expected, tag(PitMatrix.render(fresh, panel, liveDotOn = true)))
+                assertEquals(expected, tag(PitMatrix.render(fresh, panel, liveDotOn = false)))
+                assertEquals(expected, tag(PitMatrix.render(withoutRank, panel)))
+                val alert = fresh.copy(alert = Critical.RED)
+                assertArrayEquals(PitMatrix.render(alert.copy(sessionKind = null), panel), PitMatrix.render(alert, panel))
             }
         }
     }

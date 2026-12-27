@@ -233,7 +233,8 @@ private val negotiateUrl = f1Hub.newBuilder().addPathSegment("negotiate")
     .addQueryParameter("negotiateVersion", "1").build()
 private const val SIGNALR_SEPARATOR = '\u001e'
 private const val SIGNALR_WATCHDOG_MS = 20_000L
-private val f1Topics = listOf("TimingData", "DriverList", "SessionInfo", "RaceControlMessages", "SessionStatus")
+private val f1Topics = listOf("TimingData", "DriverList", "SessionInfo", "RaceControlMessages", "SessionStatus",
+    "ExtrapolatedClock")
 private val signalRClient = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
     .callTimeout(12, TimeUnit.SECONDS).build()
 
@@ -403,7 +404,7 @@ internal fun mergeF1Timing(base: JsonElement?, patch: JsonElement): JsonElement 
 }
 
 internal data class F1DirectFrame(val window: Window, val key: String, val drivers: List<Driver>, val state: RaceState,
-    val evidenceAt: Instant)
+    val evidenceAt: Instant, val hasRunningClock: Boolean)
 
 /** Holds a single subscription's snapshot plus deltas. Do not carry state across reconnects. */
 internal class F1DirectState {
@@ -464,7 +465,7 @@ internal class F1DirectState {
             is JsonObject -> records.values
             else -> emptyList()
         }
-        val control = interpretControl(messages.mapNotNull { value ->
+        val controls = messages.mapNotNull { value ->
             val row = value.obj()
             val utc = row.str("Utc") ?: return@mapNotNull null
             val at = instant(utc) ?: instant("${utc}Z") ?: return@mapNotNull null
@@ -472,14 +473,28 @@ internal class F1DirectState {
             Control(at, row.str("Category").orEmpty().uppercase(Locale.ROOT), row.str("Flag").orEmpty().uppercase(Locale.ROOT),
                 row.str("Scope").orEmpty().uppercase(Locale.ROOT), row.str("Message").orEmpty().trim().uppercase(Locale.ROOT),
                 row.int("Lap"), row.int("Sector"))
-        }, kind)
-        val statuses = listOfNotNull(info.str("SessionStatus"), topics["SessionStatus"]?.str("Status"))
-            .map { it.uppercase(Locale.ROOT) }
-        val finished = control.finished || statuses.any { it in setOf("FINISHED", "FINALISED", "FINALIZED", "ENDS") }
+        }
+        val control = interpretControl(controls, kind)
+        // The dedicated status is updated between qualifying segments; SessionInfo can lag it.
+        val status = (topics["SessionStatus"]?.str("Status") ?: info.str("SessionStatus"))?.uppercase(Locale.ROOT)
+        val timing = topics["TimingData"]
+        val segmented = kind == RaceKind.QUALIFYING || kind == RaceKind.SPRINT_QUALIFYING
+        val terminalStatus = status == "FINALISED" || status == "FINALIZED"
+        val ended = status == "FINISHED" || status == "ENDS"
+        val finished = terminalStatus || if (segmented) {
+            // Q1/Q2 (including SQ1/SQ2) end without ending the whole classification.
+            ended && timing?.int("SessionPart") == 3 || controls.any { it.message == "SESSION ABORTED" }
+        } else ended || control.finished
         if (!finished && !window.contains(now.toEpochMilli())) return null
-        val state = control.copy(started = control.started || statuses.any { it in setOf("STARTED", "SUSPENDED") }, finished = finished,
-            alerts = if (finished) emptyList() else control.alerts)
-        val lines = topics["TimingData"]?.child("Lines").orEmpty()
+        // Generic control history latches a finish. In qualifying, interpret alerts past
+        // per-segment finish messages so they still reflect the current segment.
+        val activeControl = if (segmented) interpretControl(controls.filterNot {
+            it.message == "SESSION FINISHED" || it.message == "SESSION ENDED"
+        }, kind) else control
+        val state = activeControl.copy(started = control.started || activeControl.started || status == "STARTED" ||
+            status == "SUSPENDED" || segmented && ended, finished = finished,
+            alerts = if (finished) emptyList() else activeControl.alerts)
+        val lines = timing?.child("Lines").orEmpty()
         val roster = topics["DriverList"].orEmpty()
         val drivers = (roster.keys + lines.keys).mapNotNull { numberKey ->
             val row = roster[numberKey]?.obj().orEmpty()
@@ -494,8 +509,12 @@ internal class F1DirectState {
             val rank = lines[numberKey]?.obj()?.int("Position")?.takeIf { it > 0 }
             Driver(canonical?.id?.let(::canonicalDriverId) ?: name ?: "num:$number", acronym ?: canonical?.code, number, rank)
         }.sortedBy { it.position ?: Int.MAX_VALUE }
-        val evidence = listOfNotNull(timingAt, controlAt).maxOrNull() ?: start
-        return F1DirectFrame(window, "f1-direct:${info.str("Key") ?: start}", drivers, state, evidence)
+        // A recent running clock is evidence of an active feed, even before standings arrive.
+        val clockEvidence = topics["ExtrapolatedClock"]?.takeIf { it.str("Extrapolating") == "true" }
+            ?.let { instant(it.str("Utc")) }?.takeIf { it in start..now }
+        val evidence = listOfNotNull(timingAt, controlAt, clockEvidence, controls.maxOfOrNull { it.at }).maxOrNull() ?: start
+        return F1DirectFrame(window, "f1-direct:${info.str("Key") ?: start}", drivers, state, evidence,
+            hasRunningClock = clockEvidence?.let { now.toEpochMilli() - it.toEpochMilli() < FRESH_MS } == true)
     }
 
     private fun merge(topic: String, patch: JsonElement) {

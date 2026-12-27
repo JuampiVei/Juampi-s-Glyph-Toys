@@ -18,6 +18,10 @@ internal data class Window(val season: Int, val round: Int, val kind: RaceKind, 
     fun contains(now: Long) = now in start until end
 }
 
+internal fun canResumeCachedQualifying(incoming: Window, completed: Window, fresh: Boolean): Boolean =
+    fresh && incoming.id == completed.id && incoming.start == completed.start &&
+        (incoming.kind == RaceKind.QUALIFYING || incoming.kind == RaceKind.SPRINT_QUALIFYING)
+
 @Serializable
 internal data class Classification(val windowId: String, val drivers: List<Driver>)
 

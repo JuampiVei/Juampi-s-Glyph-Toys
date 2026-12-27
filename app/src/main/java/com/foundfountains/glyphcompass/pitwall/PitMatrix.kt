@@ -51,6 +51,18 @@ internal object PitMatrix {
     }
 
     private val badgePattern = Regex("[A-Z0-9]{1,3}")
+    private val compactPracticeFont = mapOf(
+        'F' to "764", 'P' to "774",
+        '0' to "757", '1' to "262", '2' to "367", '3' to "727", '4' to "571",
+        '5' to "637", '6' to "457", '7' to "711", '8' to "575", '9' to "753", '-' to "070"
+    )
+    // The first row of the small panel's tag has one fewer LED at each end.
+    private val compactPracticeTagFont = compactPracticeFont + mapOf('F' to "364", '2' to "267", '3' to "627")
+    private val compactBadgeFont = font.mapValues { (_, rows) ->
+        // Omit a repeated middle row (or the penultimate row) to fit the badge above the tapered edge.
+        val row = (1..3).firstOrNull { rows[it] == rows[it + 1] } ?: 3
+        rows.removeRange(row, row + 1)
+    }
 
     fun render(display: PitDisplay, geometry: PitPanelGeometry, liveDotOn: Boolean = true): IntArray {
         val size = geometry.length
@@ -60,12 +72,12 @@ internal object PitMatrix {
             check(geometry.contains(x, y)) { "Pit pixel ($x, $y) is outside the ${size}×$size safe area" }
             frame[y * size + x] = BRIGHTNESS
         }
-        fun line(label: String, y: Int, scale: Int = 1) {
+        fun line(label: String, y: Int, scale: Int = 1, alphabet: Map<Char, String> = font) {
             val glyphWidth = 3 * scale
             val stride = glyphWidth + 1
             val x = (size - (label.length * stride - 1)) / 2
             label.forEachIndexed { i, c ->
-                font.getValue(c).forEachIndexed { row, mask ->
+                alphabet.getValue(c).forEachIndexed { row, mask ->
                     for (col in 0..2) if (mask.digitToInt() and (4 shr col) != 0) {
                         repeat(scale) { dy -> repeat(scale) { dx ->
                             pixel(x + i * stride + col * scale + dx, y + row * scale + dy)
@@ -78,6 +90,10 @@ internal object PitMatrix {
         val rank = position?.let { if (large) "P$it" else "$it" } ?: "--"
         val badge = display.label?.uppercase(Locale.ROOT)?.takeIf(badgePattern::matches)
             ?: if (display.favoriteId != null) "---" else null
+        val practiceTag = when (val kind = display.sessionKind) {
+            RaceKind.FP1, RaceKind.FP2, RaceKind.FP3 -> kind.glyph
+            else -> null
+        }
         val alertTag = when (display.alert) {
             Critical.RED -> "RF"
             Critical.SC -> "SC"
@@ -94,13 +110,27 @@ internal object PitMatrix {
                 line(alertTag, 2, 1)
                 line(rank, 7, 1)
             }
+        } else if (practiceTag != null) {
+            if (large) {
+                line(practiceTag, 2)
+                line(rank, 8, 2)
+                badge?.let { line(it, 18) }
+            } else {
+                line(practiceTag, 1, alphabet = compactPracticeTagFont)
+                line(rank, 4, alphabet = compactPracticeFont)
+                badge?.let { line(it, 7, alphabet = compactBadgeFont) }
+            }
         } else {
             line(rank, if (large) 5 else 1, if (large) 2 else 1)
             badge?.let { line(it, if (large) 16 else 6) }
         }
         if (display.live && liveDotOn) {
             val x = if (large) 19 else 11
-            val y = if (large) 17 else 3
+            val y = when {
+                alertTag != null || practiceTag == null -> if (large) 17 else 3
+                large -> 18
+                else -> 5
+            }
             for (dy in 0..1) repeat(if (large) 2 else 1) { dx -> pixel(x + dx, y + dy) }
         }
         return frame
