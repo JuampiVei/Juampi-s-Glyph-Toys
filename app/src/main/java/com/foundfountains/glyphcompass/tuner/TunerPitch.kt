@@ -48,6 +48,7 @@ internal class PitchDetector(private val sampleRate: Int = 16_000, windowSize: I
     private val minPeriod = (sampleRate / 1500).coerceAtLeast(2)
     private val maxPeriod = sampleRate / 28
     private val window = DoubleArray(windowSize)
+    private val normalized = FloatArray(windowSize)
     private val difference = DoubleArray(maxPeriod + 1)
     private val comparisonSize = windowSize - maxPeriod
 
@@ -63,20 +64,31 @@ internal class PitchDetector(private val sampleRate: Int = 16_000, windowSize: I
             mean += window[i]
         }
         mean /= window.size
-        // A lower input floor detects soft notes; YIN still rejects non-periodic audio.
-        if (window.sumOf { (it - mean) * (it - mean) } / window.size < 30.0 * 30.0) return null
+        // Keep the existing RMS 30 (~-60.8 dBFS) floor, already below -50 dBFS (~100), so soft notes still pass.
+        if (window.sumOf { (it - mean) * (it - mean) } / window.size < MIN_RMS * MIN_RMS) return null
+
+        var peak = 0f
+        for (i in window.indices) {
+            val centered = (window[i] - mean).toFloat()
+            normalized[i] = centered
+            val magnitude = abs(centered)
+            if (magnitude > peak) peak = magnitude
+        }
+        if (peak > 0f) {
+            for (i in normalized.indices) normalized[i] /= peak
+        }
 
         var cumulative = 0.0
         for (period in 1..maxPeriod) {
             var sum = 0.0
             for (i in 0 until comparisonSize) {
-                val delta = window[i] - window[i + period]
+                val delta = normalized[i].toDouble() - normalized[i + period].toDouble()
                 sum += delta * delta
             }
             cumulative += sum
             difference[period] = if (cumulative > 0) sum * period / cumulative else 1.0
             val candidate = period - 1
-            if (candidate >= minPeriod && difference[candidate] < 0.15 &&
+            if (candidate >= minPeriod && difference[candidate] < YIN_THRESHOLD &&
                 difference[candidate] < difference[candidate - 1] && difference[candidate] <= difference[period]
             ) {
                 val left = difference[candidate - 1]
@@ -87,5 +99,10 @@ internal class PitchDetector(private val sampleRate: Int = 16_000, windowSize: I
             }
         }
         return null
+    }
+
+    private companion object {
+        const val MIN_RMS = 30.0
+        const val YIN_THRESHOLD = 0.17
     }
 }

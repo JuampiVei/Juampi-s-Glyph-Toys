@@ -41,6 +41,23 @@ class TunerTest {
         assertNull(detector.estimate(ShortArray(1365) { if (it % 2 == 0) 2 else -2 }))
     }
 
+    @Test fun detectsVeryQuietA4SineWave() {
+        val detector = PitchDetector()
+        val quietA4 = ShortArray(1365) { i -> (260 * sin(2 * PI * i * 440.0 / 16_000)).toInt().toShort() }
+        val frequency = requireNotNull(detector.estimate(quietA4))
+        assertEquals(440.0, frequency, 1.0)
+        assertEquals("A4", tune(frequency, TunerConfig())!!.label)
+    }
+
+    @Test fun discardsNearZeroNoiseAndSilence() {
+        val detector = PitchDetector()
+        val random = Random(73)
+        val nearZeroNoise = ShortArray(1365) { random.nextInt(-15, 16).toShort() }
+        val nearZeroSine = ShortArray(1365) { i -> (15 * sin(2 * PI * i * 440.0 / 16_000)).toInt().toShort() }
+        assertNull(detector.estimate(nearZeroNoise))
+        assertNull(detector.estimate(nearZeroSine))
+    }
+
     @Test fun concertReferenceAdjustsCentsAndInstrumentModesChooseOpenStrings() {
         assertEquals("A4", tune(442.0, TunerConfig(concertA = 442))!!.label)
         assertEquals(0.0, tune(442.0, TunerConfig(concertA = 442))!!.cents, 0.001)

@@ -8,10 +8,15 @@ import android.app.Service
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
-import android.os.SystemClock
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.AudioEffect
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
+import android.os.Build
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.foundfountains.glyphcompass.R
@@ -93,20 +98,70 @@ class TunerCaptureService : Service() {
         return START_NOT_STICKY
     }
 
+    private fun supportsUnprocessedAudio(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+        val audioManager = getSystemService(AudioManager::class.java) ?: return false
+        return audioManager.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true"
+    }
+
+    private fun disableEffect(effect: AudioEffect?): AudioEffect? {
+        if (effect == null) return null
+        return try {
+            if (effect.enabled) {
+                effect.enabled = false
+                effect
+            } else {
+                effect.release()
+                null
+            }
+        } catch (_: RuntimeException) {
+            runCatching { effect.release() }
+            null
+        }
+    }
+
+    private fun disableAudioEffects(sessionId: Int): List<AudioEffect> {
+        val disabled = mutableListOf<AudioEffect>()
+        if (AutomaticGainControl.isAvailable()) {
+            val agc = runCatching { AutomaticGainControl.create(sessionId) }.getOrNull()
+            disableEffect(agc)?.let(disabled::add)
+        }
+        if (NoiseSuppressor.isAvailable()) {
+            val ns = runCatching { NoiseSuppressor.create(sessionId) }.getOrNull()
+            disableEffect(ns)?.let(disabled::add)
+        }
+        return disabled
+    }
+
     @SuppressLint("MissingPermission") // Checked on service entry; AudioRecord also enforces it.
     private fun openRecorder(rate: Int): AudioRecord? {
         val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (min <= 0) return null
-        val recorder = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate,
-            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, WINDOW * (rate / RATE) * 4))
-        if (recorder.state == AudioRecord.STATE_INITIALIZED) return recorder
-        recorder.release()
+        val bufferSize = maxOf(min, WINDOW * (rate / RATE) * 4)
+        val sources = buildList {
+            if (supportsUnprocessedAudio()) add(MediaRecorder.AudioSource.UNPROCESSED)
+            add(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+            add(MediaRecorder.AudioSource.MIC)
+        }
+        for (source in sources) {
+            val recorder = try {
+                AudioRecord(source, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufferSize)
+            } catch (e: SecurityException) {
+                throw e
+            } catch (_: RuntimeException) {
+                continue
+            }
+            if (recorder.state == AudioRecord.STATE_INITIALIZED) return recorder
+            recorder.release()
+        }
         return null
     }
 
     private suspend fun listen() {
         val recorder = openRecorder(48_000) ?: openRecorder(RATE) ?: error("Audio input unavailable")
+        val disabledEffects = mutableListOf<AudioEffect>()
         try {
+            disabledEffects += disableAudioEffects(recorder.audioSessionId)
             val stride = recorder.sampleRate / RATE
             val detector = PitchDetector(RATE, WINDOW)
             val pcm = ShortArray(WINDOW * stride)
@@ -131,6 +186,7 @@ class TunerCaptureService : Service() {
                 delay(10)
             }
         } finally {
+            disabledEffects.forEach { runCatching { it.release() } }
             runCatching { recorder.stop() }
             recorder.release()
         }
